@@ -1,0 +1,3 @@
+DrissionPage==4.0.4
+python-dotenv==1.0.1
+volcenginesdkarkruntime==1.0.0

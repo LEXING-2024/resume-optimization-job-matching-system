@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+    <title>AMIS Office Viewer</title>
+    
+    <!-- AMIS SDK 样式 -->
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/amis@6.3.0/sdk/sdk.css">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/amis@6.3.0/sdk/helper.css">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/amis@6.3.0/sdk/iconfont.css">
+    
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        html, body {
+            height: 100%;
+            width: 100%;
+            overflow: auto;
+            background-color: #f5f5f5;
+        }
+        
+        #amis-container {
+            height: 100%;
+            width: 100%;
+            padding: 16px;
+        }
+        
+        /* 加载状态样式 */
+        .loading-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: rgba(255, 255, 255, 0.9);
+            z-index: 9999;
+            font-size: 14px;
+            color: #409EFF;
+        }
+        
+        .loading-spinner {
+            width: 40px;
+            height: 40px;
+            border: 3px solid #e0e0e0;
+            border-top-color: #409EFF;
+            border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+            margin-right: 12px;
+        }
+        
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+        
+        .error-message {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: #fef0f0;
+            border: 1px solid #fbc4c4;
+            border-radius: 8px;
+            padding: 20px 30px;
+            color: #f56c6c;
+            text-align: center;
+            z-index: 9999;
+        }
+        
+        .error-message button {
+            margin-top: 12px;
+            padding: 6px 16px;
+            background: #409EFF;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+        }
+    </style>
+</head>
+<body>
+    <div id="amis-container"></div>
+    
+    <script src="https://cdn.jsdelivr.net/npm/amis@6.3.0/sdk/sdk.js"></script>
+    <script>
+        (function() {
+            let currentAmisScoped = null;
+            let currentFileData = null;
+            let isReady = false;
+            
+            // 显示加载状态
+            function showLoading() {
+                const existing = document.querySelector('.loading-overlay');
+                if (existing) existing.remove();
+                
+                const loadingDiv = document.createElement('div');
+                loadingDiv.className = 'loading-overlay';
+                loadingDiv.innerHTML = `
+                    <div class="loading-spinner"></div>
+                    <span>正在加载文档...</span>
+                `;
+                document.body.appendChild(loadingDiv);
+            }
+            
+            // 隐藏加载状态
+            function hideLoading() {
+                const loadingDiv = document.querySelector('.loading-overlay');
+                if (loadingDiv) loadingDiv.remove();
+            }
+            
+            // 显示错误信息
+            function showError(message) {
+                const existing = document.querySelector('.error-message');
+                if (existing) existing.remove();
+                
+                const errorDiv = document.createElement('div');
+                errorDiv.className = 'error-message';
+                errorDiv.innerHTML = `
+                    <div>❌ ${message}</div>
+                    <button onclick="this.parentElement.remove()">关闭</button>
+                `;
+                document.body.appendChild(errorDiv);
+            }
+            
+            // 渲染 AMIS 配置
+            function renderAmis(schema, props = {}, config = {}) {
+                try {
+                    const amis = window.amisRequire('amis/embed');
+                    
+                    const defaultProps = {
+                        affixOffsetTop: 0,
+                        affixFooterOffsetBottom: 0,
+                        theme: 'cxd',
+                        ...props
+                    };
+                    
+                    const defaultConfig = {
+                        locale: 'zh-CN',
+                        ...config
+                    };
+                    
+                    if (currentAmisScoped && currentAmisScoped.updateProps) {
+                        currentAmisScoped.updateProps({
+                            schema,
+                            ...defaultProps
+                        });
+                    } else {
+                        currentAmisScoped = amis.embed(
+                            '#amis-container',
+                            schema,
+                            defaultProps,
+                            defaultConfig
+                        );
+                    }
+                    
+                    hideLoading();
+                    isReady = true;
+                } catch (error) {
+                    console.error('AMIS 渲染失败:', error);
+                    hideLoading();
+                    showError('文档渲染失败：' + error.message);
+                }
+            }
+            
+            // 预览 Office 文档
+            function previewOfficeFile(fileData, fileType, fileName) {
+                showLoading();
+                
+                // 构建 AMIS office-viewer 配置
+                const schema = {
+                    type: 'page',
+                    title: fileName || '文档预览',
+                    body: {
+                        type: 'office-viewer',
+                        src: fileData,
+                        ...(fileType === 'excel' ? { parser: 'excel' } : { parser: 'word' })
+                    }
+                };
+                
+                renderAmis(schema);
+            }
+            
+            // 监听来自父页面的消息
+            window.addEventListener('message', async (event) => {
+                const { type, data } = event.data || {};
+                
+                if (type === 'init') {
+                    console.log('iframe 初始化完成');
+                    window.parent.postMessage({ type: 'ready' }, '*');
+                }
+                
+                if (type === 'preview') {
+                    const { base64Data, fileType, fileName } = data || {};
+                    if (base64Data) {
+                        previewOfficeFile(base64Data, fileType, fileName);
+                    } else {
+                        showError('未接收到文件数据');
+                    }
+                }
+                
+                if (type === 'update') {
+                    const { schema, props, config } = data || {};
+                    if (schema) {
+                        renderAmis(schema, props, config);
+                    }
+                }
+                
+                if (type === 'getData') {
+                    if (currentAmisScoped && currentAmisScoped.getData) {
+                        const formData = currentAmisScoped.getData();
+                        event.source.postMessage({ type: 'formData', data: formData }, event.origin);
+                    }
+                }
+            });
+            
+            // 通知父页面 iframe 已就绪
+            window.parent.postMessage({ type: 'iframeReady' }, '*');
+        })();
+    </script>
+</body>
+</html>
